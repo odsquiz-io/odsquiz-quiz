@@ -31,56 +31,65 @@ func (QuizAnswerOption) TableName() string {
 	return "quiz_answer_options"
 }
 
-type QuizSubmission struct {
-	ID          string                   `gorm:"primaryKey;type:uuid" json:"id"`
-	UserID      string                   `gorm:"type:uuid;not null;index" json:"user_id"`
-	TotalPoints int                      `gorm:"not null;default:0" json:"total_points"`
-	CompletedAt time.Time                `gorm:"not null;index" json:"completed_at"`
-	CreatedAt   time.Time                `json:"created_at"`
-	UpdatedAt   time.Time                `json:"updated_at"`
-	Answers     []QuizSubmissionAnswer   `gorm:"foreignKey:SubmissionID" json:"answers,omitempty"`
-	ODSScores   []QuizSubmissionODSScore `gorm:"foreignKey:SubmissionID" json:"ods_scores,omitempty"`
+// QuizPendingResponse is a submission waiting, without any link to the account, for enough others to
+// be moved into quiz_responses together.
+type QuizPendingResponse struct {
+	ID          string           `gorm:"primaryKey;type:uuid"`
+	Month       time.Time        `gorm:"type:date;not null"`
+	State       string           `gorm:"type:varchar(2);not null"`
+	City        string           `gorm:"type:varchar(255);not null"`
+	TotalPoints int              `gorm:"not null"`
+	Answers     []ResolvedAnswer `gorm:"type:jsonb;serializer:json;not null"`
 }
 
-func (QuizSubmission) TableName() string {
-	return "quiz_submissions"
+func (QuizPendingResponse) TableName() string {
+	return "quiz_pending_responses"
 }
 
-type QuizSubmissionAnswer struct {
-	ID             string    `gorm:"primaryKey;type:uuid" json:"id"`
-	SubmissionID   string    `gorm:"type:uuid;not null;index;uniqueIndex:idx_quiz_submission_question" json:"submission_id"`
-	QuestionID     string    `gorm:"type:uuid;not null;index;uniqueIndex:idx_quiz_submission_question" json:"question_id"`
-	AnswerOptionID string    `gorm:"type:uuid;not null;index" json:"answer_option_id"`
-	QuestionNumber int       `gorm:"not null;index" json:"question_number"`
-	ODSNumber      int       `gorm:"not null;index" json:"ods_number"`
-	OptionValue    int       `gorm:"not null" json:"option_value"`
-	Points         int       `gorm:"not null;default:0" json:"points"`
-	CreatedAt      time.Time `json:"created_at"`
+// QuizResponse is an anonymous submission: no account, no exact time, and a place only when it is
+// shared by enough accounts.
+type QuizResponse struct {
+	ID          string               `gorm:"primaryKey;type:uuid"`
+	Month       time.Time            `gorm:"type:date;not null;index"`
+	State       string               `gorm:"type:varchar(2);not null;index"`
+	City        string               `gorm:"type:varchar(255);not null"`
+	TotalPoints int                  `gorm:"not null"`
+	Answers     []QuizResponseAnswer `gorm:"foreignKey:ResponseID"`
 }
 
-func (QuizSubmissionAnswer) TableName() string {
-	return "quiz_submission_answers"
+func (QuizResponse) TableName() string {
+	return "quiz_responses"
 }
 
-type QuizSubmissionODSScore struct {
-	ID           string    `gorm:"primaryKey;type:uuid" json:"id"`
-	SubmissionID string    `gorm:"type:uuid;not null;index;uniqueIndex:idx_quiz_submission_ods" json:"submission_id"`
-	ODSNumber    int       `gorm:"not null;index;uniqueIndex:idx_quiz_submission_ods" json:"ods_number"`
-	Points       int       `gorm:"not null;default:0" json:"points"`
-	CreatedAt    time.Time `json:"created_at"`
+type QuizResponseAnswer struct {
+	ID             string `gorm:"primaryKey;type:uuid"`
+	ResponseID     string `gorm:"type:uuid;not null;index;uniqueIndex:idx_quiz_response_question"`
+	QuestionID     string `gorm:"type:uuid;not null;uniqueIndex:idx_quiz_response_question"`
+	AnswerOptionID string `gorm:"type:uuid;not null;index"`
+	QuestionNumber int    `gorm:"not null"`
+	ODSNumber      int    `gorm:"not null;index"`
+	OptionValue    int    `gorm:"not null"`
+	Points         int    `gorm:"not null"`
 }
 
-func (QuizSubmissionODSScore) TableName() string {
-	return "quiz_submission_ods_scores"
+func (QuizResponseAnswer) TableName() string {
+	return "quiz_response_answers"
 }
 
-type UserScore struct {
-	ID     string `gorm:"primaryKey;type:uuid"`
-	Points int
+type ResolvedAnswer struct {
+	QuestionID     string `json:"question_id"`
+	AnswerOptionID string `json:"answer_option_id"`
+	QuestionNumber int    `json:"question_number"`
+	ODSNumber      int    `json:"ods_number"`
+	OptionValue    int    `json:"option_value"`
+	Points         int    `json:"points"`
 }
 
-func (UserScore) TableName() string {
-	return "users"
+// Respondent is the part of the account the quiz reads to place an answer; the quiz never writes to users.
+type Respondent struct {
+	State     string
+	City      string
+	Suspended bool
 }
 
 type SubmitQuizRequest struct {
@@ -100,15 +109,6 @@ type ODSScore struct {
 }
 
 type SubmitQuizResponse struct {
-	SubmissionID string     `json:"submission_id"`
-	UserID       string     `json:"user_id"`
-	TotalPoints  int        `json:"total_points"`
-	ODSScores    []ODSScore `json:"ods_scores"`
-}
-
-type SubmissionSummary struct {
-	ID          string     `json:"id"`
 	TotalPoints int        `json:"total_points"`
-	CompletedAt time.Time  `json:"completed_at"`
 	ODSScores   []ODSScore `json:"ods_scores"`
 }

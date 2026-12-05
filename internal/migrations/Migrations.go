@@ -19,9 +19,9 @@ func RunMigrations(ctx context.Context, cfg *config.Config) error {
 	err = db.AutoMigrate(
 		&models.QuizQuestion{},
 		&models.QuizAnswerOption{},
-		&models.QuizSubmission{},
-		&models.QuizSubmissionAnswer{},
-		&models.QuizSubmissionODSScore{},
+		&models.QuizPendingResponse{},
+		&models.QuizResponse{},
+		&models.QuizResponseAnswer{},
 	)
 	if err != nil {
 		return fmt.Errorf("migrate quiz tables: %w", err)

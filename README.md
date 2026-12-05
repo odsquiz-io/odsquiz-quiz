@@ -1,8 +1,8 @@
 # ODS Quiz API
 
 Questionnaire microservice for ODS Quiz. It serves the individual quiz,
-calculates scores using the legacy scoring rules, and stores normalized
-submission data for later BI analysis.
+calculates scores using the legacy scoring rules, and stores the answers
+anonymously for later BI analysis.
 
 ## Run locally
 
@@ -33,11 +33,11 @@ go run ./cmd/api
 
 - `GET /api/quiz/questions`
 - `POST /api/quiz/submissions`
-- `GET /api/quiz/submissions`
 
-Both submission routes need a bearer token from the auth API. A user whose
-`users.suspended_at` is set gets `403 {"code":"account_suspended"}` on
-`POST /api/quiz/submissions`; reading the own history stays allowed.
+Submitting needs a bearer token from the auth API. A user whose
+`users.suspended_at` is set gets `403 {"code":"account_suspended"}`. The
+response carries the total and the points of each ODS; the account keeps no
+record of the quiz, so there is no history to read later.
 
 Submit payload:
 
@@ -54,3 +54,17 @@ The service also accepts a compact legacy-friendly payload:
 ```json
 { "answers": [1, 2, 3, 4] }
 ```
+
+## Anonymous storage
+
+The answers never carry the account, the exact time, or a place shared by
+fewer than 5 active accounts:
+
+- Each submission goes to `quiz_pending_responses` with the month and the
+  account's city and UF. The city is kept only when at least 5 active accounts
+  share it, the UF only when at least 5 share it, and otherwise no place.
+- Once 5 submissions are waiting, the same transaction moves all of them to
+  `quiz_responses` and `quiz_response_answers` in random order and with new
+  ids, and empties the queue. A row's transaction id or position then points to
+  a group of 5, not to a person.
+- The service never writes to `users`.
