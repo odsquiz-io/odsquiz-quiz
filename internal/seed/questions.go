@@ -172,6 +172,7 @@ var individualQuizQuestions = []questionSeed{
 			{ID: "10000000-0000-4000-8000-000000000032", OptionValue: 2, Label: "Ha comercio local composto por trabalho informal e comercios de pequeno porte.", Score: 200},
 			{ID: "10000000-0000-4000-8000-000000000033", OptionValue: 3, Label: "Ha startups, microempresas, transnacionais e franquias famosas.", Score: 300},
 			{ID: "10000000-0000-4000-8000-000000000034", OptionValue: 4, Label: "Comercio forte, com empresas relevantes, iniciativas empreendedoras e empregos formais.", Score: 400},
+			{ID: "10000000-0000-4000-8000-000000000110", OptionValue: 5, Label: "Nao sei responder.", Score: 0},
 		},
 	},
 	{

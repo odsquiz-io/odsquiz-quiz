@@ -3,14 +3,31 @@ package services
 import (
 	"errors"
 	"sort"
+	"time"
+	_ "time/tzdata" // the runtime image ships no zoneinfo
 
 	"github.com/kauanpecanha/odsquiz-quiz/internal/apperrors"
 	"github.com/kauanpecanha/odsquiz-quiz/internal/models"
 	"github.com/kauanpecanha/odsquiz-quiz/internal/repositories"
 )
 
+// AnonymityThreshold is both the number of submissions moved together into the anonymous answers
+// and the number of active accounts a place needs to be stored with them.
+const AnonymityThreshold = 5
+
+var quizLocation = mustLoadLocation()
+
+func mustLoadLocation() *time.Location {
+	location, err := time.LoadLocation("America/Sao_Paulo")
+	if err != nil {
+		panic(err)
+	}
+	return location
+}
+
 type Service struct {
 	Repo repositories.Repository
+	Now  func() time.Time
 }
 
 func (s *Service) ListQuestions() ([]models.QuizQuestion, error) {
@@ -22,11 +39,14 @@ func (s *Service) Submit(userID string, request models.SubmitQuizRequest) (*mode
 		return nil, apperrors.Unauthorized(apperrors.CodeUserIDUnavailable, nil)
 	}
 
-	suspended, err := s.Repo.IsUserSuspended(userID)
+	respondent, err := s.Repo.FindRespondent(userID)
+	if errors.Is(err, repositories.ErrRespondentNotFound) {
+		return nil, apperrors.Unauthorized(apperrors.CodeUserIDUnavailable, err)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if suspended {
+	if respondent.Suspended {
 		return nil, apperrors.Forbidden(apperrors.CodeAccountSuspended, nil)
 	}
 
@@ -62,49 +82,71 @@ func (s *Service) Submit(userID string, request models.SubmitQuizRequest) (*mode
 		return odsScores[i].ODSNumber < odsScores[j].ODSNumber
 	})
 
-	submission, err := s.Repo.CreateSubmission(userID, answers, odsScores, totalPoints)
+	state, city, err := s.place(respondent)
 	if err != nil {
+		return nil, err
+	}
+
+	// Nothing here identifies the account: the response keeps only the month and a shared place.
+	pending := models.QuizPendingResponse{
+		Month:       monthOf(s.now()),
+		State:       state,
+		City:        city,
+		TotalPoints: totalPoints,
+		Answers:     answers,
+	}
+	if err := s.Repo.SavePendingResponse(pending, AnonymityThreshold); err != nil {
 		return nil, err
 	}
 
 	return &models.SubmitQuizResponse{
-		SubmissionID: submission.ID,
-		UserID:       userID,
-		TotalPoints:  totalPoints,
-		ODSScores:    odsScores,
+		TotalPoints: totalPoints,
+		ODSScores:   odsScores,
 	}, nil
 }
 
-func (s *Service) ListSubmissions(userID string) ([]models.SubmissionSummary, error) {
-	if userID == "" {
-		return nil, apperrors.Unauthorized(apperrors.CodeUserIDUnavailable, nil)
+// place returns the respondent's city and state only when enough active accounts share them, then
+// the state alone, and otherwise no place at all.
+func (s *Service) place(respondent models.Respondent) (string, string, error) {
+	if respondent.State == "" {
+		return "", "", nil
 	}
 
-	submissions, err := s.Repo.ListSubmissionsByUser(userID)
-	if err != nil {
-		return nil, err
-	}
-
-	// Non-nil so an empty history is encoded as [] rather than null.
-	summaries := make([]models.SubmissionSummary, 0, len(submissions))
-	for _, submission := range submissions {
-		odsScores := make([]models.ODSScore, 0, len(submission.ODSScores))
-		for _, score := range submission.ODSScores {
-			odsScores = append(odsScores, models.ODSScore{ODSNumber: score.ODSNumber, Points: score.Points})
+	if respondent.City != "" {
+		users, err := s.Repo.CountActiveUsers(respondent.State, respondent.City)
+		if err != nil {
+			return "", "", err
 		}
-
-		summaries = append(summaries, models.SubmissionSummary{
-			ID:          submission.ID,
-			TotalPoints: submission.TotalPoints,
-			CompletedAt: submission.CompletedAt,
-			ODSScores:   odsScores,
-		})
+		if users >= AnonymityThreshold {
+			return respondent.State, respondent.City, nil
+		}
 	}
 
-	return summaries, nil
+	users, err := s.Repo.CountActiveUsers(respondent.State, "")
+	if err != nil {
+		return "", "", err
+	}
+	if users >= AnonymityThreshold {
+		return respondent.State, "", nil
+	}
+
+	return "", "", nil
 }
 
-func (s *Service) resolveAnswers(requestAnswers []models.SubmittedAnswer) ([]models.QuizSubmissionAnswer, error) {
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// monthOf returns the first day of the month in Brazil, as a date.
+func monthOf(t time.Time) time.Time {
+	local := t.In(quizLocation)
+	return time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, time.UTC)
+}
+
+func (s *Service) resolveAnswers(requestAnswers []models.SubmittedAnswer) ([]models.ResolvedAnswer, error) {
 	hasIDs := requestAnswers[0].QuestionID != "" || requestAnswers[0].AnswerOptionID != ""
 	if hasIDs {
 		return s.resolveAnswersByID(requestAnswers)
@@ -113,7 +155,7 @@ func (s *Service) resolveAnswers(requestAnswers []models.SubmittedAnswer) ([]mod
 	return s.resolveAnswersByQuestionNumber(requestAnswers)
 }
 
-func (s *Service) resolveAnswersByID(requestAnswers []models.SubmittedAnswer) ([]models.QuizSubmissionAnswer, error) {
+func (s *Service) resolveAnswersByID(requestAnswers []models.SubmittedAnswer) ([]models.ResolvedAnswer, error) {
 	selectedByQuestionID := make(map[string]string, len(requestAnswers))
 	for _, answer := range requestAnswers {
 		if answer.QuestionID == "" || answer.AnswerOptionID == "" {
@@ -133,7 +175,7 @@ func (s *Service) resolveAnswersByID(requestAnswers []models.SubmittedAnswer) ([
 		return nil, apperrors.BadRequest(apperrors.CodeAnswerNotFound, errors.New("invalid answer option"))
 	}
 
-	resolved := make([]models.QuizSubmissionAnswer, 0, len(requestAnswers))
+	resolved := make([]models.ResolvedAnswer, 0, len(requestAnswers))
 	for questionID := range selectedByQuestionID {
 		question, ok := questionsByID[questionID]
 		if !ok {
@@ -149,7 +191,7 @@ func (s *Service) resolveAnswersByID(requestAnswers []models.SubmittedAnswer) ([
 	return resolved, nil
 }
 
-func (s *Service) resolveAnswersByQuestionNumber(requestAnswers []models.SubmittedAnswer) ([]models.QuizSubmissionAnswer, error) {
+func (s *Service) resolveAnswersByQuestionNumber(requestAnswers []models.SubmittedAnswer) ([]models.ResolvedAnswer, error) {
 	selectedByQuestionNumber := make(map[int]int, len(requestAnswers))
 	for index, answer := range requestAnswers {
 		questionNumber := answer.QuestionNumber
@@ -173,7 +215,7 @@ func (s *Service) resolveAnswersByQuestionNumber(requestAnswers []models.Submitt
 		return nil, apperrors.BadRequest(apperrors.CodeAnswerNotFound, errors.New("invalid answer option"))
 	}
 
-	resolved := make([]models.QuizSubmissionAnswer, 0, len(requestAnswers))
+	resolved := make([]models.ResolvedAnswer, 0, len(requestAnswers))
 	for questionNumber := range selectedByQuestionNumber {
 		question, ok := questionsByNumber[questionNumber]
 		if !ok {
@@ -189,8 +231,8 @@ func (s *Service) resolveAnswersByQuestionNumber(requestAnswers []models.Submitt
 	return resolved, nil
 }
 
-func submissionAnswer(question models.QuizQuestion, option models.QuizAnswerOption) models.QuizSubmissionAnswer {
-	return models.QuizSubmissionAnswer{
+func submissionAnswer(question models.QuizQuestion, option models.QuizAnswerOption) models.ResolvedAnswer {
+	return models.ResolvedAnswer{
 		QuestionID:     question.ID,
 		AnswerOptionID: option.ID,
 		QuestionNumber: question.Number,
