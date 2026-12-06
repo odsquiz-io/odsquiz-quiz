@@ -1,8 +1,8 @@
 # ODS Quiz API
 
 Questionnaire microservice for ODS Quiz. It serves the individual quiz,
-calculates scores using the legacy scoring rules, and stores the answers
-anonymously for later BI analysis.
+calculates the scores, and stores the answers anonymously for later BI
+analysis.
 
 ## Run locally
 
@@ -38,6 +38,11 @@ Submitting needs a bearer token from the auth API. A user whose
 `users.suspended_at` is set gets `403 {"code":"account_suspended"}`. The
 response carries the total and the points of each ODS; the account keeps no
 record of the quiz, so there is no history to read later.
+
+Options 1 to 4 of each question are worth 100 to 400 points, and more points
+always mean a better situation, so in questions 16, 18, 21 and 22, where the
+best answer comes first, the scale runs backwards. Option 5, such as "Não sei
+responder", is worth 0.
 
 Submit payload:
 
