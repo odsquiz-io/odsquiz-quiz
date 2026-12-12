@@ -31,21 +31,6 @@ func (QuizAnswerOption) TableName() string {
 	return "quiz_answer_options"
 }
 
-// QuizPendingResponse is a submission waiting, without any link to the account, for enough others to
-// be moved into quiz_responses together.
-type QuizPendingResponse struct {
-	ID          string           `gorm:"primaryKey;type:uuid"`
-	Month       time.Time        `gorm:"type:date;not null"`
-	State       string           `gorm:"type:varchar(2);not null"`
-	City        string           `gorm:"type:varchar(255);not null"`
-	TotalPoints int              `gorm:"not null"`
-	Answers     []ResolvedAnswer `gorm:"type:jsonb;serializer:json;not null"`
-}
-
-func (QuizPendingResponse) TableName() string {
-	return "quiz_pending_responses"
-}
-
 // QuizResponse is an anonymous submission: no account, no exact time, and a place only when it is
 // shared by enough accounts.
 type QuizResponse struct {

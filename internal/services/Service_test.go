@@ -14,8 +14,7 @@ type fakeRepository struct {
 	questions  []models.QuizQuestion
 	respondent *models.Respondent
 	users      map[string]int64
-	saved      []models.QuizPendingResponse
-	batchSize  int
+	saved      []models.QuizResponse
 }
 
 func (f *fakeRepository) CountActiveQuestions() (int64, error) {
@@ -47,9 +46,8 @@ func (f *fakeRepository) CountActiveUsers(state, city string) (int64, error) {
 	return f.users[state+"/"+city], nil
 }
 
-func (f *fakeRepository) SavePendingResponse(response models.QuizPendingResponse, batchSize int) error {
+func (f *fakeRepository) SaveResponse(response models.QuizResponse) error {
 	f.saved = append(f.saved, response)
-	f.batchSize = batchSize
 	return nil
 }
 
@@ -76,7 +74,7 @@ func fullRequest() models.SubmitQuizRequest {
 	}}
 }
 
-func TestSubmitQueuesAnAnonymousResponse(t *testing.T) {
+func TestSubmitSavesAnAnonymousResponse(t *testing.T) {
 	repo := &fakeRepository{
 		questions:  quizFixture(),
 		respondent: &models.Respondent{State: "RJ", City: "Niterói"},
@@ -108,9 +106,6 @@ func TestSubmitQueuesAnAnonymousResponse(t *testing.T) {
 		t.Fatalf("saved %d responses, want 1", len(repo.saved))
 	}
 	saved := repo.saved[0]
-	if repo.batchSize != AnonymityThreshold {
-		t.Errorf("batch size = %d, want %d", repo.batchSize, AnonymityThreshold)
-	}
 	if want := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC); !saved.Month.Equal(want) {
 		t.Errorf("month = %v, want %v", saved.Month, want)
 	}
@@ -123,6 +118,9 @@ func TestSubmitQueuesAnAnonymousResponse(t *testing.T) {
 	for index, answer := range saved.Answers {
 		if answer.QuestionNumber != index+1 {
 			t.Errorf("answer %d is question %d, want ordered by number", index, answer.QuestionNumber)
+		}
+		if answer.Points != []int{100, 300, 200}[index] {
+			t.Errorf("answer %d has %d points, want %d", index, answer.Points, []int{100, 300, 200}[index])
 		}
 	}
 }
