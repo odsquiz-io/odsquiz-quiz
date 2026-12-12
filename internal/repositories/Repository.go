@@ -2,15 +2,11 @@ package repositories
 
 import (
 	"errors"
-	"math/rand/v2"
 
 	"github.com/google/uuid"
 	"github.com/kauanpecanha/odsquiz-quiz/internal/models"
 	"gorm.io/gorm"
 )
-
-// pendingQueueLock is the advisory lock that serializes the writes to quiz_pending_responses.
-const pendingQueueLock = 7_301_004
 
 var ErrRespondentNotFound = errors.New("respondent not found")
 
@@ -21,7 +17,7 @@ type Repository interface {
 	FindOptionsByIDs(values map[string]string) (map[string]models.QuizAnswerOption, map[string]models.QuizQuestion, error)
 	FindRespondent(userID string) (models.Respondent, error)
 	CountActiveUsers(state, city string) (int64, error)
-	SavePendingResponse(response models.QuizPendingResponse, batchSize int) error
+	SaveResponse(response models.QuizResponse) error
 }
 
 type repository struct {
@@ -137,77 +133,19 @@ func (r *repository) CountActiveUsers(state, city string) (int64, error) {
 	return count, err
 }
 
-// SavePendingResponse queues the response and, once batchSize responses are waiting, moves all of them
-// into quiz_responses in one transaction and in random order, so neither the transaction id nor the
-// position of a row tells whose it is.
-func (r *repository) SavePendingResponse(response models.QuizPendingResponse, batchSize int) error {
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", pendingQueueLock).Error; err != nil {
-			return err
-		}
-
-		response.ID = uuid.NewString()
-		if err := tx.Create(&response).Error; err != nil {
-			return err
-		}
-
-		var pending []models.QuizPendingResponse
-		if err := tx.Find(&pending).Error; err != nil {
-			return err
-		}
-		if len(pending) < batchSize {
-			return nil
-		}
-
-		responses, answers := anonymize(pending)
-		if err := tx.Omit("Answers").Create(&responses).Error; err != nil {
-			return err
-		}
-		if err := tx.Create(&answers).Error; err != nil {
-			return err
-		}
-
-		ids := make([]string, 0, len(pending))
-		for _, item := range pending {
-			ids = append(ids, item.ID)
-		}
-		return tx.Where("id IN ?", ids).Delete(&models.QuizPendingResponse{}).Error
-	})
-}
-
-// anonymize shuffles the pending responses and gives them and their answers new ids.
-func anonymize(pending []models.QuizPendingResponse) ([]models.QuizResponse, []models.QuizResponseAnswer) {
-	shuffled := make([]models.QuizPendingResponse, len(pending))
-	copy(shuffled, pending)
-	rand.Shuffle(len(shuffled), func(i, j int) {
-		shuffled[i], shuffled[j] = shuffled[j], shuffled[i]
-	})
-
-	responses := make([]models.QuizResponse, 0, len(shuffled))
-	var answers []models.QuizResponseAnswer
-	for _, item := range shuffled {
-		response := models.QuizResponse{
-			ID:          uuid.NewString(),
-			Month:       item.Month,
-			State:       item.State,
-			City:        item.City,
-			TotalPoints: item.TotalPoints,
-		}
-		responses = append(responses, response)
-
-		for _, answer := range item.Answers {
-			answers = append(answers, models.QuizResponseAnswer{
-				ID:             uuid.NewString(),
-				ResponseID:     response.ID,
-				QuestionID:     answer.QuestionID,
-				AnswerOptionID: answer.AnswerOptionID,
-				QuestionNumber: answer.QuestionNumber,
-				ODSNumber:      answer.ODSNumber,
-				OptionValue:    answer.OptionValue,
-				Points:         answer.Points,
-			})
-		}
+// SaveResponse stores the response and its answers with new ids, in one transaction.
+func (r *repository) SaveResponse(response models.QuizResponse) error {
+	response.ID = uuid.NewString()
+	answers := response.Answers
+	for index := range answers {
+		answers[index].ID = uuid.NewString()
+		answers[index].ResponseID = response.ID
 	}
 
-	return responses, answers
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Omit("Answers").Create(&response).Error; err != nil {
+			return err
+		}
+		return tx.Create(&answers).Error
+	})
 }

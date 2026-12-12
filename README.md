@@ -62,14 +62,13 @@ The service also accepts a compact legacy-friendly payload:
 
 ## Anonymous storage
 
-The answers never carry the account, the exact time, or a place shared by
-fewer than 5 active accounts:
+The stored answers carry neither the account nor the exact time, and no place
+shared by fewer than 5 active accounts:
 
-- Each submission goes to `quiz_pending_responses` with the month and the
+- Each submission goes straight to `quiz_responses` and
+  `quiz_response_answers`, with new ids, the month of the submission and the
   account's city and UF. The city is kept only when at least 5 active accounts
   share it, the UF only when at least 5 share it, and otherwise no place.
-- Once 5 submissions are waiting, the same transaction moves all of them to
-  `quiz_responses` and `quiz_response_answers` in random order and with new
-  ids, and empties the queue. A row's transaction id or position then points to
-  a group of 5, not to a person.
 - The service never writes to `users`.
+- Rows are written when the quiz is sent, so the database's own write order
+  still tells roughly when each one arrived; the columns keep only the month.

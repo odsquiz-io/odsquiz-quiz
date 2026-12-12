@@ -11,8 +11,7 @@ import (
 	"github.com/kauanpecanha/odsquiz-quiz/internal/repositories"
 )
 
-// AnonymityThreshold is both the number of submissions moved together into the anonymous answers
-// and the number of active accounts a place needs to be stored with them.
+// AnonymityThreshold is the number of active accounts a place needs to be stored with the answers.
 const AnonymityThreshold = 5
 
 var quizLocation = mustLoadLocation()
@@ -88,14 +87,14 @@ func (s *Service) Submit(userID string, request models.SubmitQuizRequest) (*mode
 	}
 
 	// Nothing here identifies the account: the response keeps only the month and a shared place.
-	pending := models.QuizPendingResponse{
+	response := models.QuizResponse{
 		Month:       monthOf(s.now()),
 		State:       state,
 		City:        city,
 		TotalPoints: totalPoints,
-		Answers:     answers,
+		Answers:     responseAnswers(answers),
 	}
-	if err := s.Repo.SavePendingResponse(pending, AnonymityThreshold); err != nil {
+	if err := s.Repo.SaveResponse(response); err != nil {
 		return nil, err
 	}
 
@@ -103,6 +102,21 @@ func (s *Service) Submit(userID string, request models.SubmitQuizRequest) (*mode
 		TotalPoints: totalPoints,
 		ODSScores:   odsScores,
 	}, nil
+}
+
+func responseAnswers(answers []models.ResolvedAnswer) []models.QuizResponseAnswer {
+	stored := make([]models.QuizResponseAnswer, 0, len(answers))
+	for _, answer := range answers {
+		stored = append(stored, models.QuizResponseAnswer{
+			QuestionID:     answer.QuestionID,
+			AnswerOptionID: answer.AnswerOptionID,
+			QuestionNumber: answer.QuestionNumber,
+			ODSNumber:      answer.ODSNumber,
+			OptionValue:    answer.OptionValue,
+			Points:         answer.Points,
+		})
+	}
+	return stored
 }
 
 // place returns the respondent's city and state only when enough active accounts share them, then

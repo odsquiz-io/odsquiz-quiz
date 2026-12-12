@@ -19,7 +19,6 @@ func RunMigrations(ctx context.Context, cfg *config.Config) error {
 	err = db.AutoMigrate(
 		&models.QuizQuestion{},
 		&models.QuizAnswerOption{},
-		&models.QuizPendingResponse{},
 		&models.QuizResponse{},
 		&models.QuizResponseAnswer{},
 	)
