@@ -22,6 +22,15 @@ func (h *Handler) ListQuestions(c fiber.Ctx) error {
 	return c.Status(fiber.StatusOK).JSON(questions)
 }
 
+func (h *Handler) Form(c fiber.Ctx) error {
+	form, err := h.Service.Form()
+	if err != nil {
+		return respondError(c, err)
+	}
+
+	return c.Status(fiber.StatusOK).JSON(form)
+}
+
 func (h *Handler) Submit(c fiber.Ctx) error {
 	request, err := parseSubmitRequest(c.Body())
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/kauanpecanha/odsquiz-quiz/internal/apperrors"
 	"github.com/kauanpecanha/odsquiz-quiz/internal/models"
+	"github.com/kauanpecanha/odsquiz-quiz/internal/questionnaire"
 	"github.com/kauanpecanha/odsquiz-quiz/internal/repositories"
 )
 
@@ -13,12 +14,7 @@ type fakeRepository struct {
 	repositories.Repository
 	questions  []models.QuizQuestion
 	respondent *models.Respondent
-	users      map[string]int64
 	saved      []models.QuizResponse
-}
-
-func (f *fakeRepository) CountActiveQuestions() (int64, error) {
-	return int64(len(f.questions)), nil
 }
 
 func (f *fakeRepository) FindOptionsByIDs(values map[string]string) (map[string]models.QuizAnswerOption, map[string]models.QuizQuestion, error) {
@@ -35,15 +31,15 @@ func (f *fakeRepository) FindOptionsByIDs(values map[string]string) (map[string]
 	return options, questions, nil
 }
 
+func (f *fakeRepository) ListQuestions() ([]models.QuizQuestion, error) {
+	return f.questions, nil
+}
+
 func (f *fakeRepository) FindRespondent(string) (models.Respondent, error) {
 	if f.respondent == nil {
 		return models.Respondent{}, repositories.ErrRespondentNotFound
 	}
 	return *f.respondent, nil
-}
-
-func (f *fakeRepository) CountActiveUsers(state, city string) (int64, error) {
-	return f.users[state+"/"+city], nil
 }
 
 func (f *fakeRepository) SaveResponse(response models.QuizResponse) error {
@@ -78,7 +74,6 @@ func TestSubmitSavesAnAnonymousResponse(t *testing.T) {
 	repo := &fakeRepository{
 		questions:  quizFixture(),
 		respondent: &models.Respondent{State: "RJ", City: "Niterói"},
-		users:      map[string]int64{"RJ/Niterói": 5, "RJ/": 40},
 	}
 	// 02:00 UTC on December 1st is still November 30th in Brazil.
 	now := time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC)
@@ -125,42 +120,20 @@ func TestSubmitSavesAnAnonymousResponse(t *testing.T) {
 	}
 }
 
-func TestSubmitGeneralizesSmallPlaces(t *testing.T) {
+func TestSubmitKeepsTheAccountPlace(t *testing.T) {
 	tests := []struct {
 		name       string
 		respondent models.Respondent
-		users      map[string]int64
-		wantState  string
-		wantCity   string
 	}{
-		{
-			name:       "city with enough accounts",
-			respondent: models.Respondent{State: "SP", City: "Campinas"},
-			users:      map[string]int64{"SP/Campinas": 5, "SP/": 9},
-			wantState:  "SP",
-			wantCity:   "Campinas",
-		},
-		{
-			name:       "small city keeps only the state",
-			respondent: models.Respondent{State: "SP", City: "Borá"},
-			users:      map[string]int64{"SP/Borá": 4, "SP/": 9},
-			wantState:  "SP",
-		},
-		{
-			name:       "small state keeps no place",
-			respondent: models.Respondent{State: "RR", City: "Boa Vista"},
-			users:      map[string]int64{"RR/Boa Vista": 4, "RR/": 4},
-		},
-		{
-			name:       "account without place",
-			respondent: models.Respondent{},
-		},
+		{name: "city and state", respondent: models.Respondent{State: "SP", City: "Borá"}},
+		{name: "state only", respondent: models.Respondent{State: "RR"}},
+		{name: "account without place", respondent: models.Respondent{}},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			respondent := test.respondent
-			repo := &fakeRepository{questions: quizFixture(), respondent: &respondent, users: test.users}
+			repo := &fakeRepository{questions: quizFixture(), respondent: &respondent}
 			service := &Service{Repo: repo}
 
 			if _, err := service.Submit("user-1", fullRequest()); err != nil {
@@ -168,8 +141,8 @@ func TestSubmitGeneralizesSmallPlaces(t *testing.T) {
 			}
 
 			saved := repo.saved[0]
-			if saved.State != test.wantState || saved.City != test.wantCity {
-				t.Errorf("place = %q/%q, want %q/%q", saved.State, saved.City, test.wantState, test.wantCity)
+			if saved.State != respondent.State || saved.City != respondent.City {
+				t.Errorf("place = %q/%q, want %q/%q", saved.State, saved.City, respondent.State, respondent.City)
 			}
 		})
 	}
@@ -203,13 +176,30 @@ func TestSubmitRejectsUnknownAndSuspendedAccounts(t *testing.T) {
 	}
 }
 
-func TestSubmitRejectsIncompleteQuiz(t *testing.T) {
+func TestSubmitAcceptsUnansweredQuestions(t *testing.T) {
 	repo := &fakeRepository{questions: quizFixture(), respondent: &models.Respondent{}}
 	service := &Service{Repo: repo}
 
 	request := fullRequest()
-	request.Answers = request.Answers[:2]
-	_, err := service.Submit("user-1", request)
+	request.Answers = request.Answers[:1]
+	result, err := service.Submit("user-1", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if result.TotalPoints != 300 || len(result.ODSScores) != 1 || result.ODSScores[0].ODSNumber != 16 {
+		t.Errorf("result = %+v, want 300 points in goal 16 only", result)
+	}
+	if len(repo.saved) != 1 || len(repo.saved[0].Answers) != 1 {
+		t.Fatalf("saved %+v, want one response with one answer", repo.saved)
+	}
+}
+
+func TestSubmitRejectsEmptyQuiz(t *testing.T) {
+	repo := &fakeRepository{questions: quizFixture(), respondent: &models.Respondent{}}
+	service := &Service{Repo: repo}
+
+	_, err := service.Submit("user-1", models.SubmitQuizRequest{Answers: []models.SubmittedAnswer{}})
 
 	appErr, ok := apperrors.From(err)
 	if !ok || appErr.Code != apperrors.CodeIncompleteQuiz {
@@ -218,4 +208,87 @@ func TestSubmitRejectsIncompleteQuiz(t *testing.T) {
 	if len(repo.saved) != 0 {
 		t.Errorf("saved %d responses, want none", len(repo.saved))
 	}
+}
+
+func TestSubmitStoresTheEditionAndTheProfile(t *testing.T) {
+	repo := &fakeRepository{questions: quizFixture(), respondent: &models.Respondent{}}
+	service := &Service{Repo: repo}
+
+	request := fullRequest()
+	request.Profile = questionnaire.Profile{
+		Municipality: text("Niterói"),
+		Neighborhood: text("  Morro   do  Estado "),
+		AgeBand:      text("18_to_29"),
+		Gender:       text(""),
+		Race:         text("brown"),
+	}
+	if _, err := service.Submit("user-1", request); err != nil {
+		t.Fatal(err)
+	}
+
+	saved := repo.saved[0]
+	if saved.Edition != questionnaire.Edition {
+		t.Errorf("edition = %d, want %d", saved.Edition, questionnaire.Edition)
+	}
+	profile := saved.Profile
+	if value(profile.Municipality) != "Niterói" || value(profile.Neighborhood) != "Morro do Estado" ||
+		value(profile.AgeBand) != "18_to_29" || value(profile.Race) != "brown" {
+		t.Errorf("profile = %+v", profile)
+	}
+	if profile.Gender != nil || profile.Area != nil || profile.Education != nil || profile.HouseholdSize != nil {
+		t.Errorf("unanswered fields were stored: %+v", profile)
+	}
+}
+
+func TestSubmitRejectsAnInvalidProfile(t *testing.T) {
+	repo := &fakeRepository{questions: quizFixture(), respondent: &models.Respondent{}}
+	service := &Service{Repo: repo}
+
+	request := fullRequest()
+	request.Profile = questionnaire.Profile{Area: text("suburban")}
+	_, err := service.Submit("user-1", request)
+
+	appErr, ok := apperrors.From(err)
+	if !ok || appErr.Code != apperrors.CodeInvalidProfile {
+		t.Fatalf("error = %v, want %s", err, apperrors.CodeInvalidProfile)
+	}
+	if len(repo.saved) != 0 {
+		t.Errorf("saved %d responses, want none", len(repo.saved))
+	}
+}
+
+func TestFormGroupsTheQuestionsByBlock(t *testing.T) {
+	repo := &fakeRepository{questions: []models.QuizQuestion{
+		{ID: "q1", Number: 1, Block: "A"},
+		{ID: "q2", Number: 2, Block: "E"},
+		{ID: "q3", Number: 3, Block: "A"},
+	}}
+	service := &Service{Repo: repo}
+
+	form, err := service.Form()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if form.Edition != questionnaire.Edition || len(form.Profile) != 8 || len(form.Blocks) != 5 {
+		t.Fatalf("form has edition %d, %d profile fields and %d blocks", form.Edition, len(form.Profile), len(form.Blocks))
+	}
+	if got := form.Blocks[0].Questions; len(got) != 2 || got[0].ID != "q1" || got[1].ID != "q3" {
+		t.Errorf("block A = %+v, want q1 and q3", got)
+	}
+	if form.Blocks[1].Questions == nil || len(form.Blocks[1].Questions) != 0 {
+		t.Errorf("block B = %#v, want an empty list", form.Blocks[1].Questions)
+	}
+	if got := form.Blocks[4].Questions; len(got) != 1 || got[0].ID != "q2" {
+		t.Errorf("block E = %+v, want q2", got)
+	}
+}
+
+func text(value string) *string { return &value }
+
+func value(pointer *string) string {
+	if pointer == nil {
+		return "<nil>"
+	}
+	return *pointer
 }

@@ -8,11 +8,9 @@ import (
 
 	"github.com/kauanpecanha/odsquiz-quiz/internal/apperrors"
 	"github.com/kauanpecanha/odsquiz-quiz/internal/models"
+	"github.com/kauanpecanha/odsquiz-quiz/internal/questionnaire"
 	"github.com/kauanpecanha/odsquiz-quiz/internal/repositories"
 )
-
-// AnonymityThreshold is the number of active accounts a place needs to be stored with the answers.
-const AnonymityThreshold = 5
 
 var quizLocation = mustLoadLocation()
 
@@ -33,6 +31,34 @@ func (s *Service) ListQuestions() ([]models.QuizQuestion, error) {
 	return s.Repo.ListQuestions()
 }
 
+// Form is the whole current questionnaire: the profile questions and the questions of each block.
+func (s *Service) Form() (*models.QuizForm, error) {
+	questions, err := s.Repo.ListQuestions()
+	if err != nil {
+		return nil, err
+	}
+
+	byBlock := make(map[string][]models.QuizQuestion, len(questionnaire.Blocks))
+	for _, question := range questions {
+		byBlock[question.Block] = append(byBlock[question.Block], question)
+	}
+
+	blocks := make([]models.FormBlock, 0, len(questionnaire.Blocks))
+	for _, block := range questionnaire.Blocks {
+		blockQuestions := byBlock[block.Code]
+		if blockQuestions == nil {
+			blockQuestions = []models.QuizQuestion{}
+		}
+		blocks = append(blocks, models.FormBlock{Block: block, Questions: blockQuestions})
+	}
+
+	return &models.QuizForm{
+		Edition: questionnaire.Edition,
+		Profile: questionnaire.ProfileFields,
+		Blocks:  blocks,
+	}, nil
+}
+
 func (s *Service) Submit(userID string, request models.SubmitQuizRequest) (*models.SubmitQuizResponse, error) {
 	if userID == "" {
 		return nil, apperrors.Unauthorized(apperrors.CodeUserIDUnavailable, nil)
@@ -49,16 +75,14 @@ func (s *Service) Submit(userID string, request models.SubmitQuizRequest) (*mode
 		return nil, apperrors.Forbidden(apperrors.CodeAccountSuspended, nil)
 	}
 
+	// Every question is optional, but a submission needs at least one answer.
 	if len(request.Answers) == 0 {
-		return nil, apperrors.BadRequest(apperrors.CodeIncompleteQuiz, errors.New("answers are required"))
+		return nil, apperrors.BadRequest(apperrors.CodeIncompleteQuiz, errors.New("at least one answer is required"))
 	}
 
-	activeQuestions, err := s.Repo.CountActiveQuestions()
+	profile, err := questionnaire.Normalize(request.Profile)
 	if err != nil {
-		return nil, err
-	}
-	if int64(len(request.Answers)) != activeQuestions {
-		return nil, apperrors.BadRequest(apperrors.CodeIncompleteQuiz, errors.New("all active questions must be answered"))
+		return nil, apperrors.BadRequest(apperrors.CodeInvalidProfile, err)
 	}
 
 	answers, err := s.resolveAnswers(request.Answers)
@@ -66,7 +90,7 @@ func (s *Service) Submit(userID string, request models.SubmitQuizRequest) (*mode
 		return nil, err
 	}
 
-	odsPoints := make(map[int]int, 17)
+	odsPoints := make(map[int]int, 18)
 	totalPoints := 0
 	for _, answer := range answers {
 		odsPoints[answer.ODSNumber] += answer.Points
@@ -81,18 +105,25 @@ func (s *Service) Submit(userID string, request models.SubmitQuizRequest) (*mode
 		return odsScores[i].ODSNumber < odsScores[j].ODSNumber
 	})
 
-	state, city, err := s.place(respondent)
-	if err != nil {
-		return nil, err
-	}
-
-	// Nothing here identifies the account: the response keeps only the month and a shared place.
+	// Nothing here points to the account: the response keeps the month, the account's place and the
+	// profile answers the person chose to give.
 	response := models.QuizResponse{
+		Edition:     questionnaire.Edition,
 		Month:       monthOf(s.now()),
-		State:       state,
-		City:        city,
+		State:       respondent.State,
+		City:        respondent.City,
 		TotalPoints: totalPoints,
-		Answers:     responseAnswers(answers),
+		Profile: models.ResponseProfile{
+			Municipality:  profile.Municipality,
+			Neighborhood:  profile.Neighborhood,
+			Area:          profile.Area,
+			AgeBand:       profile.AgeBand,
+			Education:     profile.Education,
+			HouseholdSize: profile.HouseholdSize,
+			Gender:        profile.Gender,
+			Race:          profile.Race,
+		},
+		Answers: responseAnswers(answers),
 	}
 	if err := s.Repo.SaveResponse(response); err != nil {
 		return nil, err
@@ -117,34 +148,6 @@ func responseAnswers(answers []models.ResolvedAnswer) []models.QuizResponseAnswe
 		})
 	}
 	return stored
-}
-
-// place returns the respondent's city and state only when enough active accounts share them, then
-// the state alone, and otherwise no place at all.
-func (s *Service) place(respondent models.Respondent) (string, string, error) {
-	if respondent.State == "" {
-		return "", "", nil
-	}
-
-	if respondent.City != "" {
-		users, err := s.Repo.CountActiveUsers(respondent.State, respondent.City)
-		if err != nil {
-			return "", "", err
-		}
-		if users >= AnonymityThreshold {
-			return respondent.State, respondent.City, nil
-		}
-	}
-
-	users, err := s.Repo.CountActiveUsers(respondent.State, "")
-	if err != nil {
-		return "", "", err
-	}
-	if users >= AnonymityThreshold {
-		return respondent.State, "", nil
-	}
-
-	return "", "", nil
 }
 
 func (s *Service) now() time.Time {

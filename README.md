@@ -31,18 +31,28 @@ go run ./cmd/api
 
 ## API
 
-- `GET /api/quiz/questions`
+- `GET /api/quiz/form`: the current questionnaire, its edition, the profile
+  questions (P1 to P8) and the questions grouped by block (A to E).
+- `GET /api/quiz/questions`: the active questions, without the profile.
 - `POST /api/quiz/submissions`
 
 Submitting needs a bearer token from the auth API. A user whose
 `users.suspended_at` is set gets `403 {"code":"account_suspended"}`. The
-response carries the total and the points of each ODS; the account keeps no
-record of the quiz, so there is no history to read later.
+response carries the total and the points of each ODS answered; the account
+keeps no record of the quiz, so there is no history to read later.
 
-Options 1 to 4 of each question are worth 100 to 400 points, and more points
-always mean a better situation, so in questions 16, 18, 21 and 22, where the
-best answer comes first, the scale runs backwards. Option 5, such as "Não sei
-responder", is worth 0.
+## Questionnaire
+
+The 2026 edition has 34 questions in five blocks and covers goals 1 to 18,
+including goal 18, Brazil's national goal of ethnic-racial equality. The
+questions live in `internal/seed`, and the blocks and profile questions in
+`internal/questionnaire`. Options 1 to 4 of each question go from the worst
+situation to the best and are worth 100 to 400 points; option 5, such as "Não
+sei ou prefiro não responder", is worth 0.
+
+Every question is optional, but a submission needs at least one answer
+(`incomplete_quiz`). Profile values must be ones the form offers, and the
+neighbourhood is free text of up to 100 characters (`invalid_profile`).
 
 Submit payload:
 
@@ -50,25 +60,46 @@ Submit payload:
 {
   "answers": [
     { "question_id": "uuid", "answer_option_id": "uuid" }
-  ]
+  ],
+  "profile": {
+    "municipality": "Niterói",
+    "neighborhood": "Icaraí",
+    "area": "urban",
+    "age_band": "18_to_29",
+    "education": "higher_complete",
+    "household_size": "3",
+    "gender": "woman",
+    "race": "brown"
+  }
 }
 ```
 
-The service also accepts a compact legacy-friendly payload:
+Profile fields left out, empty or `null` are stored as not answered. The
+service also accepts a compact legacy-friendly payload, by question number:
 
 ```json
 { "answers": [1, 2, 3, 4] }
 ```
 
+### Editions
+
+Questions and responses carry an `edition`. The 22 questions of the 2022
+questionnaire and the responses given to them stay in the database as edition
+2022, with the questions inactive; only the current edition is active. On
+start, the service drops the old unique question number and the 1 to 17 goal
+check, which `AutoMigrate` cannot change, then migrates and seeds the current
+edition. `odsquiz-database` has the same changes as a versioned migration.
+
 ## Anonymous storage
 
-The stored answers carry neither the account nor the exact time, and no place
-shared by fewer than 5 active accounts:
+The stored answers carry neither the account nor the exact time:
 
 - Each submission goes straight to `quiz_responses` and
-  `quiz_response_answers`, with new ids, the month of the submission and the
-  account's city and UF. The city is kept only when at least 5 active accounts
-  share it, the UF only when at least 5 share it, and otherwise no place.
+  `quiz_response_answers`, with new ids, the edition, the month of the
+  submission and the account's city and UF.
+- The profile answers the person gives (municipality, neighbourhood, area, age
+  band, education, household size, gender and race) are stored in the same
+  row.
 - The service never writes to `users`.
 - Rows are written when the quiz is sent, so the database's own write order
   still tells roughly when each one arrived; the columns keep only the month.

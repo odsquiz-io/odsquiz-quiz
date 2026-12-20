@@ -20,6 +20,7 @@ const (
 	CodeAnswerNotFound     Code = "answer_not_found"
 	CodeIncompleteQuiz     Code = "incomplete_quiz"
 	CodeDuplicateQuestion  Code = "duplicate_question"
+	CodeInvalidProfile     Code = "invalid_profile"
 	CodeUserIDUnavailable  Code = "user_id_unavailable"
 	CodeInvalidCredentials Code = "invalid_credentials"
 	CodeAccountSuspended   Code = "account_suspended"
