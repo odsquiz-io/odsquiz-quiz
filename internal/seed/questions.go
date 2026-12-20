@@ -1,36 +1,55 @@
 package seed
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/kauanpecanha/odsquiz-quiz/internal/models"
+	"github.com/kauanpecanha/odsquiz-quiz/internal/questionnaire"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
+// questionSeed is a question of the current edition. Its options go from the worst situation (a) to
+// the best (d), worth 100 to 400 points; the fifth one, such as "Não sei ou prefiro não responder",
+// is worth nothing and stays out of the averages.
 type questionSeed struct {
-	ID        string
 	Number    int
-	Text      string
+	Block     string
 	ODSNumber int
-	Options   []optionSeed
+	Text      string
+	Options   [5]string
 }
 
-type optionSeed struct {
-	ID          string
-	OptionValue int
-	Label       string
-	Score       int
+var optionScores = [5]int{100, 200, 300, 400, 0}
+
+// The ids of a 2026 question and of its options embed the edition and the question number, so they
+// never change between deploys and never collide with the ids of the 2022 questionnaire.
+func questionID(number int) string {
+	return fmt.Sprintf("00000000-0000-4000-8%03d-%012d", questionnaire.Edition%1000, number)
+}
+
+func optionID(number, value int) string {
+	return fmt.Sprintf("10000000-0000-4000-8%03d-%012d", questionnaire.Edition%1000, number*10+value)
 }
 
 func Questions(db *gorm.DB) error {
 	now := time.Now()
 
 	return db.Transaction(func(tx *gorm.DB) error {
-		for _, item := range individualQuizQuestions {
+		err := tx.Model(&models.QuizQuestion{}).
+			Where("edition <> ? AND active", questionnaire.Edition).
+			Updates(map[string]any{"active": false, "updated_at": now}).Error
+		if err != nil {
+			return err
+		}
+
+		for _, item := range questions {
 			question := models.QuizQuestion{
-				ID:        item.ID,
+				ID:        questionID(item.Number),
+				Edition:   questionnaire.Edition,
 				Number:    item.Number,
+				Block:     item.Block,
 				Text:      item.Text,
 				ODSNumber: item.ODSNumber,
 				Active:    true,
@@ -41,7 +60,9 @@ func Questions(db *gorm.DB) error {
 			err := tx.Clauses(clause.OnConflict{
 				Columns: []clause.Column{{Name: "id"}},
 				DoUpdates: clause.AssignmentColumns([]string{
+					"edition",
 					"number",
+					"block",
 					"text",
 					"ods_number",
 					"active",
@@ -52,13 +73,13 @@ func Questions(db *gorm.DB) error {
 				return err
 			}
 
-			for _, optionItem := range item.Options {
+			for index, label := range item.Options {
 				option := models.QuizAnswerOption{
-					ID:          optionItem.ID,
-					QuestionID:  item.ID,
-					OptionValue: optionItem.OptionValue,
-					Label:       optionItem.Label,
-					Score:       optionItem.Score,
+					ID:          optionID(item.Number, index+1),
+					QuestionID:  question.ID,
+					OptionValue: index + 1,
+					Label:       label,
+					Score:       optionScores[index],
 					CreatedAt:   now,
 					UpdatedAt:   now,
 				}
@@ -83,291 +104,447 @@ func Questions(db *gorm.DB) error {
 	})
 }
 
-var individualQuizQuestions = []questionSeed{
+var questions = []questionSeed{
 	{
-		ID:        "00000000-0000-4000-8000-000000000001",
 		Number:    1,
-		ODSNumber: 1,
-		Text:      "Quantos salários mínimos compõem sua renda familiar bruta, contando com seus benefícios (exemplo: auxílios recebidos do governo)?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000001", OptionValue: 1, Label: "Até 1 salário mínimo.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000002", OptionValue: 2, Label: "Entre 1 e 2 salários mínimos.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000003", OptionValue: 3, Label: "Entre 3 e 5 salários mínimos.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000004", OptionValue: 4, Label: "Superior a 5 salários mínimos.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000005", OptionValue: 5, Label: "Não gostaria de responder.", Score: 0},
+		Block:     "A",
+		ODSNumber: 6,
+		Text:      "A água que chega à sua casa e à sua rua é potável (própria para beber) e chega todos os dias?",
+		Options: [5]string{
+			"Não há água potável, nem da rede nem de poço.",
+			"Poucas casas têm água potável, ou falta água com frequência.",
+			"A maioria das casas tem água potável, com faltas de vez em quando.",
+			"Todas as casas têm água potável todos os dias.",
+			"Não sei ou prefiro não responder.",
 		},
 	},
 	{
-		ID:        "00000000-0000-4000-8000-000000000002",
 		Number:    2,
-		ODSNumber: 3,
-		Text:      "Atualmente, você considera ter acesso a serviços públicos de saúde de qualidade?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000006", OptionValue: 1, Label: "Não há serviço público de saúde perto de minha residência.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000007", OptionValue: 2, Label: "Há serviços públicos de saúde básicos, mas em condições extremamente precárias de preservação e atendimento.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000008", OptionValue: 3, Label: "Há serviços públicos de saúde básicos, mas ainda há a necessidade de me deslocar para outra região para melhores condições deste serviço.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000009", OptionValue: 4, Label: "Conto com todos os tipos de serviço público de saúde, de postos de saúde a hospitais, em condições adequadas.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000010", OptionValue: 5, Label: "Não sei responder.", Score: 0},
+		Block:     "A",
+		ODSNumber: 6,
+		Text:      "Na sua rua, o esgoto é coletado e tratado?",
+		Options: [5]string{
+			"Não há rede de esgoto nem fossa adequada; o esgoto corre a céu aberto ou vai direto para o rio.",
+			"Poucas casas têm rede de esgoto ou fossa adequada.",
+			"A maioria das casas tem rede de esgoto ou fossa adequada.",
+			"Todas as casas têm coleta de esgoto, e o esgoto é tratado antes de chegar ao rio.",
+			"Não sei ou prefiro não responder.",
 		},
 	},
 	{
-		ID:        "00000000-0000-4000-8000-000000000003",
 		Number:    3,
-		ODSNumber: 4,
-		Text:      "Defina a qualidade das instituições educacionais na comunidade na qual você mora.",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000011", OptionValue: 1, Label: "Péssimo.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000012", OptionValue: 2, Label: "Regular.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000013", OptionValue: 3, Label: "Bom.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000014", OptionValue: 4, Label: "Muito bom.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000015", OptionValue: 5, Label: "Não sei responder.", Score: 0},
-		},
-	},
-	{
-		ID:        "00000000-0000-4000-8000-000000000004",
-		Number:    4,
-		ODSNumber: 12,
-		Text:      "Você pratica a coleta seletiva dos resíduos gerados no seu domicílio. Qual o grau de reciclagem que você realiza?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000016", OptionValue: 1, Label: "Não faço coleta seletiva, tenho lixo comum em casa.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000017", OptionValue: 2, Label: "Separo apenas alguns itens de reciclagem, quando dá tempo.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000018", OptionValue: 3, Label: "Separo e encaminho para reciclagem e logística reversa rotineiramente.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000019", OptionValue: 4, Label: "Pratico diariamente a separação de resíduos e encaminho adequadamente cada um deles.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000020", OptionValue: 5, Label: "Não sei responder.", Score: 0},
-		},
-	},
-	{
-		ID:        "00000000-0000-4000-8000-000000000005",
-		Number:    5,
+		Block:     "A",
 		ODSNumber: 7,
-		Text:      "Com que frequência você vê painéis solares ou carros elétricos na comunidade em que vive?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000021", OptionValue: 1, Label: "Nunca os vejo.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000022", OptionValue: 2, Label: "Pouquíssimos.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000023", OptionValue: 3, Label: "Frequentemente os vejo.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000024", OptionValue: 4, Label: "Toda a comunidade em que vivo é energizada por energia solar e movida a carros elétricos.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000025", OptionValue: 5, Label: "Não sei responder.", Score: 0},
+		Text:      "Como é a energia na sua casa e no seu bairro?",
+		Options: [5]string{
+			"A luz falta com frequência, ou é preciso cozinhar com lenha ou carvão por falta de gás.",
+			"A energia chega bem, mas ainda não conseguimos adotar medidas de economia.",
+			"Conseguimos economizar energia (lâmpadas LED, desligar o que não está em uso, aparelhos mais eficientes).",
+			"Além de economizar, há fontes renováveis em casa, na escola ou no bairro (painel solar, aquecedor solar, biodigestor).",
+			"Não sei ou prefiro não responder.",
 		},
 	},
 	{
-		ID:        "00000000-0000-4000-8000-000000000006",
-		Number:    6,
+		Number:    4,
+		Block:     "A",
 		ODSNumber: 12,
-		Text:      "Você se considera uma pessoa mais consumista ou consciente?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000026", OptionValue: 1, Label: "Totalmente consumista, costumo comprar com frequência sem pensar no impacto.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000027", OptionValue: 2, Label: "Parcialmente consumista, faço compras quase sempre que almejo algo.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000028", OptionValue: 3, Label: "Parcialmente consciente, sem deixar totalmente de comprar quando tenho vontade.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000029", OptionValue: 4, Label: "Totalmente consciente, compro somente quando há necessidade e avalio o impacto ambiental.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000030", OptionValue: 5, Label: "Não sei responder.", Score: 0},
+		Text:      "Na sua casa, como é feita a separação do lixo?",
+		Options: [5]string{
+			"Não separamos; todo o lixo vai junto.",
+			"Separamos alguns recicláveis, quando dá.",
+			"Separamos os recicláveis com frequência e levamos pilhas, eletrônicos e óleo de cozinha a pontos de coleta.",
+			"Separamos todos os dias recicláveis, orgânicos (restos de comida), itens de logística reversa e rejeitos, e cada um tem o destino certo.",
+			"Não há coleta seletiva onde moro, não sei ou prefiro não responder.",
 		},
 	},
 	{
-		ID:        "00000000-0000-4000-8000-000000000007",
-		Number:    7,
-		ODSNumber: 8,
-		Text:      "Na região onde você mora, como é caracterizado o comércio local?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000031", OptionValue: 1, Label: "Comumente devemos nos deslocar para outros locais ou bairros para encontrar oportunidades.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000032", OptionValue: 2, Label: "Há comércio local composto por trabalho informal e comércios de pequeno porte.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000033", OptionValue: 3, Label: "Há startups, microempresas, transnacionais e franquias famosas.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000034", OptionValue: 4, Label: "Comércio forte, com empresas relevantes, iniciativas empreendedoras e empregos formais.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000110", OptionValue: 5, Label: "Não sei responder.", Score: 0},
+		Number:    5,
+		Block:     "A",
+		ODSNumber: 12,
+		Text:      "Antes de comprar alguma coisa, e depois de usá-la, como você costuma agir?",
+		Options: [5]string{
+			"Compro sem pensar muito em durabilidade, desperdício ou impacto.",
+			"Às vezes penso se preciso mesmo ou se o produto dura.",
+			"Costumo comprar só o necessário e reaproveitar, consertar ou doar o que não uso.",
+			"Sempre compro só o necessário, reaproveito, conserto ou doo, e evito desperdiçar comida.",
+			"Não sei ou prefiro não responder.",
 		},
 	},
 	{
-		ID:        "00000000-0000-4000-8000-000000000008",
-		Number:    8,
-		ODSNumber: 5,
-		Text:      "Quantas iniciativas de incentivo à igualdade de gênero e inserção da mulher no mercado de trabalho você conhece?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000035", OptionValue: 1, Label: "Não conheço nenhuma iniciativa deste gênero.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000036", OptionValue: 2, Label: "Entre uma e três.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000037", OptionValue: 3, Label: "Entre três e dez.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000038", OptionValue: 4, Label: "De dez para mais.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000039", OptionValue: 5, Label: "Não sei responder.", Score: 0},
-		},
-	},
-	{
-		ID:        "00000000-0000-4000-8000-000000000009",
-		Number:    9,
-		ODSNumber: 6,
-		Text:      "A comunidade em que vive possui acesso à água potável?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000040", OptionValue: 1, Label: "Não há acesso à água potável, seja por abastecimento municipal ou poço.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000041", OptionValue: 2, Label: "Poucos têm este acesso.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000042", OptionValue: 3, Label: "Uma parte significativa tem este acesso.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000043", OptionValue: 4, Label: "Toda a minha comunidade tem acesso à água potável.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000044", OptionValue: 5, Label: "Não sei responder.", Score: 0},
-		},
-	},
-	{
-		ID:        "00000000-0000-4000-8000-000000000010",
-		Number:    10,
-		ODSNumber: 6,
-		Text:      "A comunidade em que vive possui acesso a saneamento básico?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000045", OptionValue: 1, Label: "Não há rede de esgoto ou soluções individuais adequadas.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000046", OptionValue: 2, Label: "Poucos têm acesso a saneamento básico.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000047", OptionValue: 3, Label: "Uma parte significativa tem acesso ao saneamento básico.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000048", OptionValue: 4, Label: "Toda a minha comunidade tem acesso a saneamento básico de qualidade.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000049", OptionValue: 5, Label: "Não sei responder.", Score: 0},
-		},
-	},
-	{
-		ID:        "00000000-0000-4000-8000-000000000011",
-		Number:    11,
+		Number:    6,
+		Block:     "A",
 		ODSNumber: 2,
-		Text:      "Na comunidade em que você vive, você conhece pessoas que passam fome? É do seu conhecimento projetos locais voltados a ajudá-las?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000050", OptionValue: 1, Label: "Conheço pessoas em situação de fome, e não há projetos voltados a ajudá-las.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000051", OptionValue: 2, Label: "Conheço pessoas em situação de fome, entretanto há um ou mais projetos voltados para sua ajuda.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000052", OptionValue: 3, Label: "Não conheço pessoas em situação de fome, e não há projetos voltados para elas onde moro.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000053", OptionValue: 4, Label: "Não conheço pessoas em situação de fome, e conheço projetos voltados para ajuda destas pessoas.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000054", OptionValue: 5, Label: "Não sei responder.", Score: 0},
+		Text:      "De onde vem a maior parte das verduras, frutas e ovos consumidos na sua casa?",
+		Options: [5]string{
+			"É difícil encontrar esses alimentos perto de casa, ou o preço não permite comprar com frequência.",
+			"Do mercado, sem saber de onde vêm.",
+			"Às vezes da feira ou de quem produz na região.",
+			"Na maior parte, de agricultores familiares da região, de produção orgânica ou agroecológica, ou de horta (própria, comunitária ou da escola).",
+			"Não sei ou prefiro não responder.",
 		},
 	},
 	{
-		ID:        "00000000-0000-4000-8000-000000000012",
+		Number:    7,
+		Block:     "A",
+		ODSNumber: 5,
+		Text:      "Na sua casa, como são divididas as tarefas domésticas e de cuidado (limpar, cozinhar, cuidar de crianças, de pessoas idosas ou doentes)?",
+		Options: [5]string{
+			"Ficam quase todas com uma única pessoa, geralmente uma mulher.",
+			"Ficam principalmente com as mulheres da casa, com ajuda de vez em quando.",
+			"São divididas, mas não de forma igual.",
+			"São divididas de forma igual entre quem mora na casa, sem diferença por gênero.",
+			"Moro só, não sei ou prefiro não responder.",
+		},
+	},
+	{
+		Number:    8,
+		Block:     "B",
+		ODSNumber: 3,
+		Text:      "Na sua rua aparecem água parada, focos de mosquito, ratos ou animais abandonados e doentes?",
+		Options: [5]string{
+			"Sim, com frequência, e já houve casos de dengue, leptospirose ou outra doença.",
+			"Sim, com frequência, mas não sei de casos de doença.",
+			"Às vezes, e há ações de prevenção (agentes de endemias, castração, limpeza).",
+			"Raramente, porque a prevenção é regular.",
+			"Não sei ou prefiro não responder.",
+		},
+	},
+	{
+		Number:    9,
+		Block:     "B",
+		ODSNumber: 11,
+		Text:      "Como funciona a coleta de lixo no seu bairro?",
+		Options: [5]string{
+			"Não há coleta regular; o lixo acaba queimado, em terrenos ou no rio.",
+			"Há coleta comum, mas não há coleta seletiva, ecoponto ou compostagem.",
+			"Há coleta seletiva, ecoponto ou cooperativa de reciclagem, mas pouca gente participa.",
+			"Há coleta seletiva, ecoponto ou compostagem, e a maior parte da vizinhança participa.",
+			"Não sei ou prefiro não responder.",
+		},
+	},
+	{
+		Number:    10,
+		Block:     "B",
+		ODSNumber: 9,
+		Text:      "Como são a internet e a estrutura de ruas, pontes e estradas no seu bairro?",
+		Options: [5]string{
+			"Não há internet, e as vias são ruins ou ficam bloqueadas com frequência.",
+			"A internet é instável, e as vias têm problemas frequentes.",
+			"A internet funciona bem na maior parte do bairro, e as vias estão razoáveis.",
+			"Há internet de qualidade, também em escolas e espaços públicos, e vias bem cuidadas e preparadas para chuvas fortes.",
+			"Não sei ou prefiro não responder.",
+		},
+	},
+	{
+		Number:    11,
+		Block:     "B",
+		ODSNumber: 11,
+		Text:      "Como você se desloca no dia a dia para trabalhar, estudar ou ir ao posto de saúde?",
+		Options: [5]string{
+			"Não há transporte público; é preciso pedir carona ou caminhar longas distâncias sem segurança.",
+			"Há ônibus, mas a passagem pesa no orçamento, ou o ônibus demora ou vem lotado.",
+			"O transporte público é razoável, ou dá para ir a pé ou de bicicleta com alguma segurança.",
+			"Há transporte público frequente e com preço acessível, e calçadas e ciclovias seguras.",
+			"Não sei ou prefiro não responder.",
+		},
+	},
+	{
 		Number:    12,
-		ODSNumber: 14,
-		Text:      "Como você considera o nível de qualidade dos ambientes aquáticos (mares e lagoas) próximos à sua comunidade?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000055", OptionValue: 1, Label: "Estão sempre sujos e poluídos.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000056", OptionValue: 2, Label: "Constantemente estão sujos e com lixo.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000057", OptionValue: 3, Label: "Às vezes estão limpos.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000058", OptionValue: 4, Label: "Estão sempre limpos e despoluídos.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000059", OptionValue: 5, Label: "Não tenho ambientes aquáticos próximos.", Score: 0},
+		Block:     "B",
+		ODSNumber: 10,
+		Text:      "Uma pessoa idosa, uma pessoa cadeirante ou uma pessoa com deficiência visual consegue circular sem ajuda no seu bairro e usar os serviços (calçadas, rampas, ônibus, escola, posto de saúde)?",
+		Options: [5]string{
+			"Não consegue; faltam calçadas e acessos.",
+			"Consegue com muita dificuldade.",
+			"Consegue em parte do bairro.",
+			"Consegue, com segurança e autonomia.",
+			"Não sei ou prefiro não responder.",
 		},
 	},
 	{
-		ID:        "00000000-0000-4000-8000-000000000013",
 		Number:    13,
-		ODSNumber: 14,
-		Text:      "Você conhece áreas de preservação marinha na sua região?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000060", OptionValue: 1, Label: "Não conheço.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000061", OptionValue: 2, Label: "Conheço ao menos 1.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000062", OptionValue: 3, Label: "Conheço ao menos 3.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000063", OptionValue: 4, Label: "Conheço mais de 5.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000064", OptionValue: 5, Label: "Não sei responder.", Score: 0},
+		Block:     "B",
+		ODSNumber: 11,
+		Text:      "Na sua comunidade, incluindo a sua casa, há moradias com algum destes problemas: mais de 3 pessoas por quarto; falta de água encanada; falta de esgoto ou fossa; falta de coleta de lixo; construção em área de risco de deslizamento ou enchente?",
+		Options: [5]string{
+			"Quase todas as moradias têm algum desses problemas.",
+			"Muitas moradias.",
+			"Algumas moradias.",
+			"Nenhuma, que eu saiba.",
+			"Não sei ou prefiro não responder.",
 		},
 	},
 	{
-		ID:        "00000000-0000-4000-8000-000000000014",
 		Number:    14,
+		Block:     "C",
 		ODSNumber: 13,
-		Text:      "Você conhece áreas de preservação terrestre na sua região?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000065", OptionValue: 1, Label: "Não conheço.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000066", OptionValue: 2, Label: "Conheço ao menos 1.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000067", OptionValue: 3, Label: "Conheço ao menos 3.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000068", OptionValue: 4, Label: "Conheço mais de 5.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000069", OptionValue: 5, Label: "Não sei responder.", Score: 0},
+		Text:      "Nos últimos cinco anos, sua rua ou seu bairro passou por chuvas muito fortes, deslizamentos, enchentes, secas ou ondas de calor?",
+		Options: [5]string{
+			"Sim, mais de uma vez por ano.",
+			"Sim, quase todo ano.",
+			"Uma ou duas vezes nesse período.",
+			"Não houve nenhum desses eventos.",
+			"Não sei ou prefiro não responder.",
 		},
 	},
 	{
-		ID:        "00000000-0000-4000-8000-000000000015",
 		Number:    15,
-		ODSNumber: 15,
-		Text:      "As áreas de reflorestamento são essenciais para a preservação da fauna e flora e recuperar áreas degradadas. Você conhece projetos de reflorestamento na sua comunidade?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000070", OptionValue: 1, Label: "Não conheço nenhuma iniciativa deste gênero.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000071", OptionValue: 2, Label: "Entre uma e três.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000072", OptionValue: 3, Label: "Entre três e cinco.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000073", OptionValue: 4, Label: "De cinco para mais.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000074", OptionValue: 5, Label: "Não sei responder.", Score: 0},
+		Block:     "C",
+		ODSNumber: 13,
+		Text:      "Se vier uma chuva forte, as pessoas da sua casa sabem o que fazer?",
+		Options: [5]string{
+			"Não sabemos se moramos em área de risco nem para onde ir.",
+			"Sabemos que há risco, mas não recebemos alertas.",
+			"Recebemos alertas da Defesa Civil (SMS 40199, sirene ou aplicativo).",
+			"Recebemos alertas, conhecemos o ponto de apoio e a rota de saída, e já participamos de simulado.",
+			"Não sei ou prefiro não responder.",
 		},
 	},
 	{
-		ID:        "00000000-0000-4000-8000-000000000016",
 		Number:    16,
+		Block:     "C",
 		ODSNumber: 13,
-		Text:      "Em relação às catástrofes naturais, a sua comunidade passou por algum desses problemas nos últimos meses?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000075", OptionValue: 1, Label: "Não temos nenhuma catástrofe natural nos últimos 3 anos.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000076", OptionValue: 2, Label: "Tivemos alguns momentos de catástrofe nos últimos 2 anos.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000077", OptionValue: 3, Label: "Temos frequentemente sofrido com catástrofes anualmente.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000078", OptionValue: 4, Label: "Temos sofrido com algum tipo de catástrofe natural mais de uma vez no ano.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000079", OptionValue: 5, Label: "Não sei responder.", Score: 0},
+		Text:      "Andar de carro ou moto, desmatar e deixar lixo em lixões liberam gases que aquecem o planeta. No seu dia a dia, você consegue fazer escolhas que reduzem esses gases (por exemplo: andar a pé, de bicicleta ou de ônibus; reciclar; evitar desperdício)?",
+		Options: [5]string{
+			"Ainda não penso nisso no dia a dia.",
+			"Raramente.",
+			"Às vezes.",
+			"Sempre que posso.",
+			"Não sei ou prefiro não responder.",
 		},
 	},
 	{
-		ID:        "00000000-0000-4000-8000-000000000017",
 		Number:    17,
-		ODSNumber: 13,
-		Text:      "Algumas atividades humanas contribuem para a emissão de gases de efeito estufa. Assinale a opção com que você melhor se identifica.",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000080", OptionValue: 1, Label: "Não mudo minhas atividades em função da emissão de gases de efeito estufa.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000081", OptionValue: 2, Label: "Raramente faço alguma mudança de hábito em função de GEE.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000082", OptionValue: 3, Label: "Às vezes faço algumas alterações de hábito para reduzir as emissões de GEE.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000083", OptionValue: 4, Label: "Sempre busco opções na minha rotina para reduzir as emissões de GEE.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000084", OptionValue: 5, Label: "Não sei responder.", Score: 0},
+		Block:     "C",
+		ODSNumber: 14,
+		Text:      "Como estão os rios, lagoas, praias ou mangues mais próximos de onde você mora? (O lixo e o esgoto levados pelos rios chegam ao mar.)",
+		Options: [5]string{
+			"Sempre sujos e poluídos.",
+			"Muitas vezes sujos ou com lixo.",
+			"Às vezes limpos, às vezes sujos.",
+			"Sempre limpos.",
+			"Não há rios, lagoas ou praias perto de mim, não sei ou prefiro não responder.",
 		},
 	},
 	{
-		ID:        "00000000-0000-4000-8000-000000000018",
 		Number:    18,
-		ODSNumber: 11,
-		Text:      "Na sua comunidade existem pessoas vivendo em assentamentos ou habitações precários, inadequados ou informais?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000085", OptionValue: 1, Label: "Não conheço pessoas em situação de habitação precária.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000086", OptionValue: 2, Label: "Conheço algumas pessoas em situação de habitação precária.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000087", OptionValue: 3, Label: "Conheço muitas pessoas em situação de habitação precária.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000088", OptionValue: 4, Label: "Todas as pessoas na minha comunidade vivem em situação de habitação precária.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000089", OptionValue: 5, Label: "Não sei responder.", Score: 0},
+		Block:     "C",
+		ODSNumber: 14,
+		Text:      "Com que frequência você usa descartáveis de plástico (sacolas, copos, canudos, embalagens de isopor)?",
+		Options: [5]string{
+			"Todos os dias, e eles vão para o lixo comum.",
+			"Com frequência, mas separo para reciclagem.",
+			"Raramente; quando posso, uso itens reutilizáveis.",
+			"Quase nunca; uso sacola, garrafa e pote reutilizáveis.",
+			"Não sei ou prefiro não responder.",
 		},
 	},
 	{
-		ID:        "00000000-0000-4000-8000-000000000019",
 		Number:    19,
-		ODSNumber: 11,
-		Text:      "Existem na sua comunidade iniciativas de reciclagem e/ou compostagem?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000090", OptionValue: 1, Label: "Não existem iniciativas ou não conheço.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000091", OptionValue: 2, Label: "Existem algumas poucas iniciativas, mas não participo.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000092", OptionValue: 3, Label: "Existem algumas iniciativas, e às vezes participo.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000093", OptionValue: 4, Label: "Existem várias iniciativas e participo com frequência.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000094", OptionValue: 5, Label: "Não sei responder.", Score: 0},
+		Block:     "C",
+		ODSNumber: 15,
+		Text:      "Você conhece áreas protegidas na sua região (parques, reservas, RPPNs, unidades de conservação)?",
+		Options: [5]string{
+			"Não conheço nenhuma.",
+			"Conheço 1 ou 2.",
+			"Conheço de 3 a 5.",
+			"Conheço mais de 5.",
+			"Não sei ou prefiro não responder.",
 		},
 	},
 	{
-		ID:        "00000000-0000-4000-8000-000000000020",
 		Number:    20,
-		ODSNumber: 10,
-		Text:      "Você conhece iniciativas que promovam aumento de renda para pessoas vivendo abaixo de 50% da mediana da renda na sua comunidade?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000095", OptionValue: 1, Label: "Não conheço.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000096", OptionValue: 2, Label: "Conheço apenas uma.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000097", OptionValue: 3, Label: "Conheço entre uma e três.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000098", OptionValue: 4, Label: "Conheço mais de três.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000099", OptionValue: 5, Label: "Não sei responder.", Score: 0},
+		Block:     "C",
+		ODSNumber: 15,
+		Text:      "Você conhece projetos de reflorestamento, de recuperação de nascentes ou de matas na beira dos rios onde você mora?",
+		Options: [5]string{
+			"Não conheço nenhum.",
+			"Conheço um ou dois.",
+			"Conheço vários.",
+			"Conheço e já participei (plantio, mutirão, viveiro de mudas).",
+			"Não sei ou prefiro não responder.",
 		},
 	},
 	{
-		ID:        "00000000-0000-4000-8000-000000000021",
 		Number:    21,
-		ODSNumber: 10,
-		Text:      "Você ou alguém que você conhece já foi discriminado em função de gênero, idade, condição física, etnia ou cidade/país de origem?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000100", OptionValue: 1, Label: "Nunca sofri discriminação de qualquer tipo.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000101", OptionValue: 2, Label: "Raramente sofro algum tipo de discriminação.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000102", OptionValue: 3, Label: "Às vezes sofro algum tipo de discriminação.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000103", OptionValue: 4, Label: "Todos os dias sofro algum tipo de discriminação.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000104", OptionValue: 5, Label: "Não sei responder.", Score: 0},
+		Block:     "D",
+		ODSNumber: 3,
+		Text:      "Perto de onde você mora, é possível conseguir atendimento público de saúde quando precisa?",
+		Options: [5]string{
+			"Não há serviço público de saúde perto de casa.",
+			"Há posto de saúde, mas com estrutura ruim ou espera muito longa.",
+			"Há atendimento básico, mas para exames e especialistas é preciso ir a outro bairro ou cidade.",
+			"Há Unidade de Saúde da Família, com agente comunitário de saúde que visita a rua, e encaminhamento para exames e hospital quando preciso.",
+			"Uso apenas plano de saúde, não sei ou prefiro não responder.",
 		},
 	},
 	{
-		ID:        "00000000-0000-4000-8000-000000000022",
 		Number:    22,
+		Block:     "D",
+		ODSNumber: 4,
+		Text:      "Como são as escolas e creches públicas perto de onde você mora?",
+		Options: [5]string{
+			"Não há escola ou creche perto; as crianças precisam se deslocar muito.",
+			"Há escola, mas com estrutura ruim (sem biblioteca, internet ou acessibilidade) ou com falta de docentes.",
+			"Há escola com estrutura razoável, mas faltam vagas em creche ou em tempo integral.",
+			"Há creche e escola com boa estrutura, docentes e vagas para todas as crianças.",
+			"Não sei ou prefiro não responder.",
+		},
+	},
+	{
+		Number:    23,
+		Block:     "D",
+		ODSNumber: 4,
+		Text:      "A escola do seu bairro, ou onde você estuda ou estudou, trabalha temas como meio ambiente, direitos humanos, igualdade e os ODS?",
+		Options: [5]string{
+			"Não trabalha esses temas.",
+			"Só em datas comemorativas.",
+			"Em alguns projetos ao longo do ano.",
+			"Durante todo o ano, com projetos que envolvem a comunidade (horta, coleta seletiva, gincanas).",
+			"Não sei ou prefiro não responder.",
+		},
+	},
+	{
+		Number:    24,
+		Block:     "D",
+		ODSNumber: 8,
+		Text:      "Na região onde você mora, como são as oportunidades de trabalho?",
+		Options: [5]string{
+			"Quase não há trabalho perto; é preciso ir para outros bairros ou cidades.",
+			"A maior parte do trabalho é informal, sem carteira assinada ou direitos.",
+			"Há empregos formais e pequenos negócios, mas é difícil para jovens conseguir o primeiro emprego.",
+			"Há trabalho formal, negócios locais fortes (comércio, indústria, agricultura, turismo) e apoio a jovens e a quem quer empreender.",
+			"Não sei ou prefiro não responder.",
+		},
+	},
+	{
+		Number:    25,
+		Block:     "D",
+		ODSNumber: 5,
+		Text:      "No seu bairro e na sua cidade, mulheres ocupam posições de liderança (associação de moradores, direção de escola, Câmara de Vereadores, comando de empresas)?",
+		Options: [5]string{
+			"Praticamente nenhuma.",
+			"Poucas.",
+			"Várias, mas ainda são minoria.",
+			"Tantas posições quanto os homens.",
+			"Não sei ou prefiro não responder.",
+		},
+	},
+	{
+		Number:    26,
+		Block:     "D",
 		ODSNumber: 16,
-		Text:      "Você ou alguém que você conhece já foi vítima de violência física, psicológica ou sexual?",
-		Options: []optionSeed{
-			{ID: "10000000-0000-4000-8000-000000000105", OptionValue: 1, Label: "Nunca.", Score: 400},
-			{ID: "10000000-0000-4000-8000-000000000106", OptionValue: 2, Label: "Raramente.", Score: 300},
-			{ID: "10000000-0000-4000-8000-000000000107", OptionValue: 3, Label: "Às vezes.", Score: 200},
-			{ID: "10000000-0000-4000-8000-000000000108", OptionValue: 4, Label: "Todos os dias.", Score: 100},
-			{ID: "10000000-0000-4000-8000-000000000109", OptionValue: 5, Label: "Não sei responder.", Score: 0},
+		Text:      "Você ou alguém da sua casa participa de decisões sobre o bairro ou a cidade (associação de moradores, conselho escolar, conselhos municipais, audiências públicas)?",
+		Options: [5]string{
+			"Não conheço esses espaços.",
+			"Conheço, mas nunca participei.",
+			"Já participei algumas vezes.",
+			"Participo com regularidade.",
+			"Não sei ou prefiro não responder.",
+		},
+	},
+	{
+		Number:    27,
+		Block:     "D",
+		ODSNumber: 17,
+		Text:      "No seu bairro ou na sua cidade, escolas, universidades, prefeitura, empresas e organizações sociais trabalham juntas em projetos para a comunidade?",
+		Options: [5]string{
+			"Não conheço nenhuma parceria desse tipo.",
+			"Conheço algumas, mas são pontuais e pouco divulgadas.",
+			"Há parcerias contínuas, com resultados que a comunidade percebe.",
+			"Há parcerias contínuas, com resultados divulgados e espaço para a comunidade participar.",
+			"Não sei ou prefiro não responder.",
+		},
+	},
+	{
+		Number:    28,
+		Block:     "E",
+		ODSNumber: 1,
+		Text:      "Somando o dinheiro que entra na sua casa por mês (salários, bicos, aposentadoria, pensão e benefícios como Bolsa Família ou BPC), quanto a casa recebe ao todo?",
+		Options: [5]string{
+			"Sem renda no momento, ou até 1 salário mínimo.",
+			"Mais de 1 até 2 salários mínimos.",
+			"Mais de 2 até 5 salários mínimos.",
+			"Mais de 5 salários mínimos.",
+			"Não sei ou prefiro não responder.",
+		},
+	},
+	{
+		Number:    29,
+		Block:     "E",
+		ODSNumber: 1,
+		Text:      "Quando uma família da sua rua perde a renda ou tem a casa atingida por enchente ou deslizamento, há apoio público (CRAS, Cadastro Único, Defesa Civil, aluguel social)?",
+		Options: [5]string{
+			"Não há apoio.",
+			"Às vezes, mas o apoio demora ou não é suficiente.",
+			"Geralmente há algum apoio.",
+			"Sim, o apoio chega rápido e acompanha a família até a recuperação.",
+			"Não sei ou prefiro não responder.",
+		},
+	},
+	{
+		Number:    30,
+		Block:     "E",
+		ODSNumber: 2,
+		Text:      "Nos últimos três meses, faltou dinheiro para comprar comida na sua casa ou em casas da sua rua?",
+		Options: [5]string{
+			"Sim, com frequência, e não há ajuda no bairro.",
+			"Sim, algumas vezes; há alguma ajuda (cozinha solidária, cesta básica, banco de alimentos).",
+			"Raramente.",
+			"Não; a comida tem sido suficiente e variada.",
+			"Não sei ou prefiro não responder.",
+		},
+	},
+	{
+		Number:    31,
+		Block:     "E",
+		ODSNumber: 16,
+		Text:      "Você se sente em segurança ao andar na sua rua e no seu bairro?",
+		Options: [5]string{
+			"Não, nem durante o dia.",
+			"Só durante o dia e em alguns lugares.",
+			"Quase sempre, de dia e à noite, com alguns cuidados.",
+			"Sim, a qualquer hora.",
+			"Não sei ou prefiro não responder.",
+		},
+	},
+	{
+		Number:    32,
+		Block:     "E",
+		ODSNumber: 10,
+		Text:      "Você ou alguém próximo já sofreu discriminação por causa de gênero, idade, deficiência, orientação sexual, religião, condição econômica ou lugar de origem?",
+		Options: [5]string{
+			"Sim, com frequência.",
+			"Sim, algumas vezes.",
+			"Raramente.",
+			"Nunca, que eu saiba.",
+			"Não sei ou prefiro não responder.",
+		},
+	},
+	{
+		Number:    33,
+		Block:     "E",
+		ODSNumber: 18,
+		Text:      "Você ou alguém próximo já sofreu tratamento diferente por causa da cor da pele, raça ou etnia (no trabalho, no comércio, na escola, no atendimento de saúde ou numa abordagem policial)?",
+		Options: [5]string{
+			"Sim, com frequência.",
+			"Sim, algumas vezes.",
+			"Raramente.",
+			"Nunca, que eu saiba.",
+			"Não sei ou prefiro não responder.",
+		},
+	},
+	{
+		Number:    34,
+		Block:     "E",
+		ODSNumber: 18,
+		Text:      "No seu bairro, na sua escola e na sua cidade, pessoas negras e indígenas ocupam posições de liderança, e a história e a cultura afro-brasileira e indígena são valorizadas (na escola, em quilombos, terreiros, festas e espaços culturais)?",
+		Options: [5]string{
+			"Quase não aparecem.",
+			"Aparecem só em datas comemorativas.",
+			"Aparecem em alguns espaços e projetos.",
+			"Sim, em lideranças, na escola e na vida cultural da cidade.",
+			"Não sei ou prefiro não responder.",
 		},
 	},
 }

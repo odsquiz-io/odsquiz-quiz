@@ -12,11 +12,9 @@ var ErrRespondentNotFound = errors.New("respondent not found")
 
 type Repository interface {
 	ListQuestions() ([]models.QuizQuestion, error)
-	CountActiveQuestions() (int64, error)
 	FindOptionsByQuestionNumbers(values map[int]int) (map[int]models.QuizAnswerOption, map[int]models.QuizQuestion, error)
 	FindOptionsByIDs(values map[string]string) (map[string]models.QuizAnswerOption, map[string]models.QuizQuestion, error)
 	FindRespondent(userID string) (models.Respondent, error)
-	CountActiveUsers(state, city string) (int64, error)
 	SaveResponse(response models.QuizResponse) error
 }
 
@@ -38,12 +36,6 @@ func (r *repository) ListQuestions() ([]models.QuizQuestion, error) {
 		Order("number ASC").
 		Find(&questions).Error
 	return questions, err
-}
-
-func (r *repository) CountActiveQuestions() (int64, error) {
-	var count int64
-	err := r.DB.Model(&models.QuizQuestion{}).Where("active = ?", true).Count(&count).Error
-	return count, err
 }
 
 func (r *repository) FindOptionsByQuestionNumbers(values map[int]int) (map[int]models.QuizAnswerOption, map[int]models.QuizQuestion, error) {
@@ -119,18 +111,6 @@ func (r *repository) FindRespondent(userID string) (models.Respondent, error) {
 		return models.Respondent{}, ErrRespondentNotFound
 	}
 	return rows[0], nil
-}
-
-// CountActiveUsers counts the accounts that are not suspended in a state, or in a city of it when city is set.
-func (r *repository) CountActiveUsers(state, city string) (int64, error) {
-	query := r.DB.Table("users").Where("suspended_at IS NULL AND UPPER(TRIM(state)) = ?", state)
-	if city != "" {
-		query = query.Where("LOWER(TRIM(city)) = LOWER(?)", city)
-	}
-
-	var count int64
-	err := query.Count(&count).Error
-	return count, err
 }
 
 // SaveResponse stores the response and its answers with new ids, in one transaction.
