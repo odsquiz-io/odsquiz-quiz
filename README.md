@@ -21,6 +21,8 @@ DB_USER=your_local_user
 DB_PASSWORD=your_local_password
 DB_NAME=odsquiz
 DB_SSLMODE=disable
+AUTH_API_URL=http://127.0.0.1:8080
+SERVICE_TOKEN=local-service-token
 ```
 
 Then run:
@@ -36,10 +38,19 @@ go run ./cmd/api
 - `GET /api/quiz/questions`: the active questions, without the profile.
 - `POST /api/quiz/submissions`
 
-Submitting needs a bearer token from the auth API. A user whose
-`users.suspended_at` is set gets `403 {"code":"account_suspended"}`. The
+Submitting needs a bearer token from the auth API. A suspended account gets
+`403 {"code":"account_suspended"}`. The
 response carries the total and the points of each ODS answered; the account
 keeps no record of the quiz, so there is no history to read later.
+
+The service's database role owns the `quiz` schema and reaches no other. On a
+submission it asks the auth service, at `AUTH_API_URL` with the shared
+`SERVICE_TOKEN`, only for the account's UF, city and suspension.
+
+The admin service reads the quiz metrics on `POST /internal/metrics/overview`,
+`/timeseries`, `/ods`, `/questions`, `/responses`, `/profile` and `/places`,
+with the same token in the `X-Service-Token` header. The Cloudflare Worker
+never forwards these paths.
 
 ## Questionnaire
 
@@ -100,6 +111,7 @@ The stored answers carry neither the account nor the exact time:
 - The profile answers the person gives (municipality, neighbourhood, area, age
   band, education, household size, gender and race) are stored in the same
   row.
-- The service never writes to `users`.
+- The service cannot read or write the accounts, and never tells the auth
+  service what was answered.
 - Rows are written when the quiz is sent, so the database's own write order
   still tells roughly when each one arrived; the columns keep only the month.

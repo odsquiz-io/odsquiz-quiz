@@ -2,9 +2,11 @@ package repositories
 
 import (
 	"errors"
+	"net/url"
 
 	"github.com/google/uuid"
 	"github.com/kauanpecanha/odsquiz-quiz/internal/models"
+	"github.com/kauanpecanha/odsquiz-quiz/pkg/serviceclient"
 	"gorm.io/gorm"
 )
 
@@ -19,11 +21,12 @@ type Repository interface {
 }
 
 type repository struct {
-	DB *gorm.DB
+	DB   *gorm.DB
+	Auth *serviceclient.Client
 }
 
-func NewRepo(db *gorm.DB) Repository {
-	return &repository{DB: db}
+func NewRepo(db *gorm.DB, auth *serviceclient.Client) Repository {
+	return &repository{DB: db, Auth: auth}
 }
 
 func (r *repository) ListQuestions() ([]models.QuizQuestion, error) {
@@ -97,20 +100,14 @@ func (r *repository) FindOptionsByIDs(values map[string]string) (map[string]mode
 	return optionsByQuestion, questionsByID, nil
 }
 
+// FindRespondent asks the auth service, which answers only the place and the suspension.
 func (r *repository) FindRespondent(userID string) (models.Respondent, error) {
-	var rows []models.Respondent
-	err := r.DB.Raw(`
-		SELECT COALESCE(UPPER(TRIM(state)), '') AS state, COALESCE(TRIM(city), '') AS city,
-			suspended_at IS NOT NULL AS suspended
-		FROM users
-		WHERE id = ?`, userID).Scan(&rows).Error
-	if err != nil {
-		return models.Respondent{}, err
-	}
-	if len(rows) == 0 {
+	var respondent models.Respondent
+	err := r.Auth.Get("/internal/users/"+url.PathEscape(userID)+"/place", &respondent)
+	if serviceclient.HasCode(err, "user_not_found") {
 		return models.Respondent{}, ErrRespondentNotFound
 	}
-	return rows[0], nil
+	return respondent, err
 }
 
 // SaveResponse stores the response and its answers with new ids, in one transaction.
