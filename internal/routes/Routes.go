@@ -9,10 +9,12 @@ import (
 	"github.com/kauanpecanha/odsquiz-quiz/internal/services"
 	"github.com/kauanpecanha/odsquiz-quiz/pkg/config"
 	"github.com/kauanpecanha/odsquiz-quiz/pkg/database"
+	"github.com/kauanpecanha/odsquiz-quiz/pkg/serviceclient"
 )
 
 func Setup(app *fiber.App, cfg *config.Config) {
-	repository := repositories.NewRepo(database.DB.Db)
+	auth := serviceclient.New(cfg.AuthURL, cfg.ServiceToken)
+	repository := repositories.NewRepo(database.DB.Db, auth)
 	service := &services.Service{Repo: repository}
 	handler := &handlers.Handler{Service: service}
 

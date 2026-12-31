@@ -92,11 +92,11 @@ type ResolvedAnswer struct {
 	Points         int    `json:"points"`
 }
 
-// Respondent is the part of the account the quiz reads to place an answer; the quiz never writes to users.
+// Respondent is the part of the account the auth service gives the quiz to place an answer.
 type Respondent struct {
-	State     string
-	City      string
-	Suspended bool
+	State     string `json:"state"`
+	City      string `json:"city"`
+	Suspended bool   `json:"suspended"`
 }
 
 type SubmitQuizRequest struct {
